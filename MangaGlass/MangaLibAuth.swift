@@ -78,7 +78,7 @@ enum MangaLibAuthService {
         let maxNumber = (challenge["maxnumber"] as? Int) ?? 100000
         let started = Date()
         let solution = try await Task.detached(priority: .userInitiated) {
-            solveChallenge(challenge: challengeHash, salt: salt, maxNumber: maxNumber)
+            try solveChallenge(challenge: challengeHash, salt: salt, maxNumber: maxNumber)
         }.value
         let took = Int(Date().timeIntervalSince(started) * 1000)
         let payloadObject: [String: Any] = [
@@ -311,25 +311,27 @@ struct AccountView: View {
     }
 
     private var loggedInCard: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle().fill(tint.opacity(0.35)).frame(width: 86, height: 86)
-                Text(String(session.userName.prefix(1)).uppercased())
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
+        VStack(spacing: 16) {
+            VStack(spacing: 14) {
+                ZStack {
+                    Circle().fill(tint.opacity(0.35)).frame(width: 86, height: 86)
+                    Text(String(session.userName.prefix(1)).uppercased())
+                        .font(.system(size: 36, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                Text(session.userName.isEmpty ? "MangaLib" : session.userName)
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
+                Text("Аккаунт MangaLib подключён")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
             }
-            Text(session.userName.isEmpty ? "MangaLib" : session.userName)
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-            Text("Аккаунт MangaLib подключён")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.6))
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity)
-        .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 28, style: .continuous), tint: tint, opacity: 0.18))
+            .padding(24)
+            .frame(maxWidth: .infinity)
+            .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 28, style: .continuous), tint: tint, opacity: 0.18))
 
-        logoutButton
+            logoutButton
+        }
     }
 
     private var logoutButton: some View {
