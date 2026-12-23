@@ -137,6 +137,7 @@ final class LibraryStore: ObservableObject {
 }
 
 struct LibraryView: View {
+    var embedded: Bool = false
     @State private var tab = 0
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = LibraryStore.shared
@@ -153,14 +154,16 @@ struct LibraryView: View {
                                 .font(.system(size: 30, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
                             Spacer()
-                            Button { dismiss() } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 42, height: 42)
-                                    .modifier(GlassSurface(shape: Circle(), tint: .white, opacity: 0.16))
+                            if !embedded {
+                                Button { dismiss() } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 42, height: 42)
+                                        .modifier(GlassSurface(shape: Circle(), tint: .white, opacity: 0.16))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 12)
@@ -177,7 +180,7 @@ struct LibraryView: View {
                             historyContent
                         }
                     }
-                    .padding(.bottom, 50)
+                    .padding(.bottom, 110)
                 }
                 .scrollIndicators(.hidden)
             }

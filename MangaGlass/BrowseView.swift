@@ -80,7 +80,7 @@ struct BrowseView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 40)
+                .padding(.bottom, 110)
             }
             .scrollIndicators(.hidden)
             .navigationDestination(for: MediaItem.self) { item in
@@ -234,7 +234,7 @@ struct DetailView: View {
                     }
                 }
                 .padding(.top, 8)
-                .padding(.bottom, 50)
+                .padding(.bottom, 110)
             }
             .scrollIndicators(.hidden)
         }
@@ -399,7 +399,8 @@ struct ReaderView: View {
                             .id(idx)
                         }
                     }
-                    .padding(.vertical, 8)
+                    .padding(.top, 8)
+                    .padding(.bottom, 96)
                 }
                 .ignoresSafeArea(edges: .bottom)
                 VStack {

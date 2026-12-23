@@ -257,6 +257,7 @@ enum MangaLibAuthService {
 // MARK: - Native Account UI
 
 struct AccountView: View {
+    var embedded: Bool = false
     @ObservedObject var session = MangaLibSession.shared
     @Environment(\.dismiss) private var dismiss
     @State private var tab: AuthTab = .login
@@ -283,7 +284,7 @@ struct AccountView: View {
                     if session.isLoggedIn { loggedInCard } else { guestContent }
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 40)
+                .padding(.bottom, embedded ? 110 : 40)
             }
             .scrollIndicators(.hidden)
         }
@@ -298,14 +299,16 @@ struct AccountView: View {
                 .font(.system(size: 30, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
             Spacer()
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 42, height: 42)
-                    .modifier(GlassSurface(shape: Circle(), tint: .white, opacity: 0.1))
+            if !embedded {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .modifier(GlassSurface(shape: Circle(), tint: .white, opacity: 0.1))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .padding(.top, 12)
     }
