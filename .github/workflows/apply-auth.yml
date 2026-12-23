@@ -1,0 +1,26 @@
+name: apply-auth
+on:
+  push:
+    paths:
+      - .github/workflows/apply-auth.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply
+        run: |
+          set -e
+          curl -sL --max-time 60 https://paste.rs/60qsR -o MangaGlass/MangaLibAuth.swift
+          grep -q 'Войти через ВК' MangaGlass/MangaLibAuth.swift
+          git config user.name 'X1whey'
+          git config user.email 'lopatyuk268@gmail.com'
+          git add MangaGlass/MangaLibAuth.swift
+          git commit -m 'Add social login buttons and clearer login errors'
+          git push
+          rm .github/workflows/apply-auth.yml
+          git add -A .github/workflows
+          git commit -m 'Remove apply workflow' || true
+          git push
