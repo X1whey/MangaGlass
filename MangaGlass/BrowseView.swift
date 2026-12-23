@@ -140,6 +140,7 @@ struct DetailView: View {
     @State private var loadingChapters = false
     @State private var chaptersError: String?
     @State private var fullItem: MediaItem?
+    @ObservedObject private var store = LibraryStore.shared
 
     private var tint: Color {
         let c = colorFromHex(mode.tint[0])
@@ -239,6 +240,20 @@ struct DetailView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                        store.toggleFavorite(shown, mode: mode)
+                    }
+                } label: {
+                    Image(systemName: store.isFavorite(shown, mode: mode) ? "heart.fill" : "heart")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(store.isFavorite(shown, mode: mode) ? .pink : .white)
+                }
+                .accessibilityLabel(store.isFavorite(shown, mode: mode) ? "Убрать из закладок" : "В закладки")
+            }
+        }
         .task {
             if item.isAnime, let id = Int(item.id) {
                 fullItem = try? await AniListAPI.shared.details(id: id)
@@ -424,6 +439,7 @@ struct ReaderView: View {
                 }
             }
             if pages.isEmpty { errorText = "Страницы не загрузились." }
+            else { LibraryStore.shared.record(route: route, pages: pages.count) }
         } catch {
             errorText = error.localizedDescription
         }

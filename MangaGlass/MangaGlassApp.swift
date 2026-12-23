@@ -83,6 +83,7 @@ struct TopBar: View {
     @Binding var mode: AppMode
     var onSelect: (AppMode) -> Void
     @State private var showAccount = false
+    @State private var showLibrary = false
     @ObservedObject private var session = MangaLibSession.shared
 
     var body: some View {
@@ -98,6 +99,14 @@ struct TopBar: View {
                 }
                 Spacer()
                 HStack(spacing: 8) {
+                    Button { showLibrary = true } label: {
+                        Image(systemName: "books.vertical.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                            .modifier(GlassSurface(shape: Circle(), tint: tintColor, opacity: 0.2))
+                    }
+                    .buttonStyle(.plain)
                     Button { showAccount = true } label: {
                         Image(systemName: session.isLoggedIn ? "person.crop.circle.fill" : "person.crop.circle")
                             .font(.system(size: 22, weight: .semibold))
@@ -134,6 +143,7 @@ struct TopBar: View {
             }
         }
         .fullScreenCover(isPresented: $showAccount) { AccountView() }
+        .fullScreenCover(isPresented: $showLibrary) { LibraryView() }
     }
 
     private var subtitle: String {
