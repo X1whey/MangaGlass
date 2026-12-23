@@ -51,8 +51,8 @@ struct ChapterItem: Identifiable, Hashable {
     let group: String
     let pages: Int
     let language: String
-    let volume: String = ""
-    let branchId: Int? = nil
+    let volume: String
+    let branchId: Int?
 
     init(id: String, number: String, title: String, group: String, pages: Int, language: String, volume: String = "", branchId: Int? = nil) {
         self.id = id
