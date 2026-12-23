@@ -139,7 +139,7 @@ struct TopBar: View {
     private var subtitle: String {
         switch mode {
         case .anime: return "аниме · AniList"
-        case .manga: return "манга · MangaDex"
+        case .manga: return "манга · MangaLib"
         case .hentai: return "18+ · MangaDex"
         }
     }

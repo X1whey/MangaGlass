@@ -1,9 +1,17 @@
 import Foundation
 
-enum APIError: Error {
+enum APIError: LocalizedError {
     case badURL
     case network
     case decode
+    case restricted
+
+    var errorDescription: String? {
+        switch self {
+        case .restricted: return "Глава доступна только по аккаунту или платная. Войди в MangaLib или выбери другую главу."
+        default: return "Не получилось загрузить данные."
+        }
+    }
 }
 
 @MainActor
@@ -156,5 +164,156 @@ final class AniListAPI {
         let sub = [studio, m.seasonYear.map { String($0) } ?? "", m.format ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         let extra = [m.episodes.map { "\($0) эп." } ?? "", m.averageScore.map { "★ \($0)" } ?? "", m.status ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         return MediaItem(id: String(m.id), title: title, subtitle: sub, cover: cover, banner: banner ?? cover, synopsis: cleanHTML(m.description ?? ""), genres: m.genres ?? [], score: m.averageScore, year: m.seasonYear.map { String($0) } ?? "", extra: extra, link: URL(string: m.siteUrl ?? ""), isAnime: true)
+    }
+}
+
+
+@MainActor
+final class MangaLibAPI {
+    static let shared = MangaLibAPI()
+    private let base = "https://api.lib.social/api"
+
+    private func siteInfo(_ mode: AppMode) -> (id: Int, referer: String, imageBase: String) {
+        if mode == .hentai {
+            return (4, "https://hentailib.me/", "https://img3h.hentaicdn.org")
+        }
+        return (1, "https://mangalib.me/", "https://img3.cdnlibs.org")
+    }
+
+    private func get(_ url: URL, mode: AppMode) async throws -> Data {
+        let info = siteInfo(mode)
+        var req = URLRequest(url: url)
+        req.setValue(String(info.id), forHTTPHeaderField: "Site-Id")
+        req.setValue(info.referer, forHTTPHeaderField: "Referer")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("ru-RU,ru;q=0.9", forHTTPHeaderField: "Accept-Language")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        let token = MangaLibSession.shared.token
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        req.timeoutInterval = 25
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw APIError.network }
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let d = obj["data"] as? [String: Any],
+           let toast = d["toast"] as? [String: Any],
+           (toast["message"] as? String) == "Not Found" {
+            throw APIError.decode
+        }
+        return data
+    }
+
+    func search(mode: AppMode, query: String, page: Int = 1) async throws -> [MediaItem] {
+        var comps = URLComponents(string: "\(base)/manga")!
+        let site = siteInfo(mode).id
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "site_id[]", value: String(site)),
+            URLQueryItem(name: "page", value: String(page))
+        ]
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty { items.append(URLQueryItem(name: "q", value: q)) }
+        comps.queryItems = items
+        let data = try await get(comps.url!, mode: mode)
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = json["data"] as? [[String: Any]] else { throw APIError.decode }
+        return arr.compactMap { mapItem($0) }
+    }
+
+    func details(slug: String, mode: AppMode) async throws -> MediaItem? {
+        var comps = URLComponents(string: "\(base)/manga/\(slug)")!
+        comps.queryItems = [
+            URLQueryItem(name: "fields[]", value: "summary"),
+            URLQueryItem(name: "fields[]", value: "genres"),
+            URLQueryItem(name: "fields[]", value: "authors")
+        ]
+        let data = try await get(comps.url!, mode: mode)
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = json["data"] as? [String: Any] else { return nil }
+        var item = mapItem(d)
+        guard var mapped = item else { return nil }
+        let summary = extractText(d["summary"])
+        let genres = (d["genres"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        let authors = (d["authors"] as? [[String: Any]] ?? []).compactMap { ($0["rus_name"] as? String) ?? ($0["name"] as? String) }
+        let status = (d["status"] as? [String: Any])?["label"] as? String ?? ""
+        let type = (d["type"] as? [String: Any])?["label"] as? String ?? ""
+        let sub = [authors.joined(separator: ", "), mapped.year, type, status].filter { !$0.isEmpty }.joined(separator: " · ")
+        mapped = MediaItem(id: mapped.id, title: mapped.title, subtitle: sub.isEmpty ? mapped.subtitle : sub, cover: mapped.cover, banner: mapped.banner, synopsis: summary, genres: genres, score: mapped.score, year: mapped.year, extra: mapped.extra, link: mapped.link, isAnime: false)
+        item = mapped
+        return item
+    }
+
+    func chapters(slug: String, mode: AppMode) async throws -> [ChapterItem] {
+        let url = URL(string: "\(base)/manga/\(slug)/chapters")!
+        let data = try await get(url, mode: mode)
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = json["data"] as? [[String: Any]] else { throw APIError.decode }
+        var result: [ChapterItem] = []
+        for c in arr {
+            let volume = c["volume"] as? String ?? ""
+            let number = c["number"] as? String ?? ""
+            let name = c["name"] as? String ?? ""
+            let branches = c["branches"] as? [[String: Any]] ?? []
+            let chosen = branches.first(where: { ($0["branch_id"] as? Int) != nil })
+            let branchId = chosen?["branch_id"] as? Int
+            let teams: [[String: Any]] = (chosen?["teams"] as? [[String: Any]]) ?? (branches.first?["teams"] as? [[String: Any]]) ?? []
+            let team = teams.compactMap { $0["name"] as? String }.joined(separator: ", ")
+            let id = "\(slug)|\(volume)|\(number)|\(branchId.map(String.init) ?? "0")"
+            result.append(ChapterItem(id: id, number: number.isEmpty ? "?" : number, title: name, group: team, pages: 0, language: "RU", volume: volume, branchId: branchId))
+        }
+        return result.reversed()
+    }
+
+    func pages(slug: String, volume: String, number: String, branchId: Int?, mode: AppMode) async throws -> [URL] {
+        var comps = URLComponents(string: "\(base)/manga/\(slug)/chapter")!
+        var items = [URLQueryItem(name: "volume", value: volume), URLQueryItem(name: "number", value: number)]
+        if let branchId { items.append(URLQueryItem(name: "branch_id", value: String(branchId))) }
+        comps.queryItems = items
+        let data = try await get(comps.url!, mode: mode)
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = json["data"] as? [String: Any] else { throw APIError.decode }
+        if let restricted = d["restricted_view"] as? [String: Any], (restricted["is_open"] as? Bool) == false { throw APIError.restricted }
+        guard let rawPages = d["pages"] as? [[String: Any]] else { throw APIError.restricted }
+        let base = siteInfo(mode).imageBase
+        return rawPages.compactMap { p in
+            guard let raw = p["url"] as? String else { return nil }
+            var path = raw
+            if path.hasPrefix("//") { path = String(path.dropFirst(2)) }
+            if path.hasPrefix("/") { path = String(path.dropFirst()) }
+            return URL(string: base + "/" + path)
+        }
+    }
+
+    private func mapItem(_ m: [String: Any]) -> MediaItem? {
+        let slug = m["slug_url"] as? String ?? ""
+        guard !slug.isEmpty else { return nil }
+        let title = (m["rus_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (m["name"] as? String) ?? (m["eng_name"] as? String) ?? "Без названия"
+        let alt = m["eng_name"] as? String ?? ""
+        let coverDict = m["cover"] as? [String: Any] ?? [:]
+        let cover = URL(string: (coverDict["default"] as? String) ?? (coverDict["thumbnail"] as? String) ?? "")
+        let type = (m["type"] as? [String: Any])?["label"] as? String ?? ""
+        let status = (m["status"] as? [String: Any])?["label"] as? String ?? ""
+        let year = (m["releaseDateString"] as? String) ?? ""
+        let rating = m["rating"] as? [String: Any]
+        let avg = rating?["averageFormated"] as? String ?? ""
+        let score = Double(rating?["average"] as? String ?? "")
+        let sub = [title == alt ? "" : alt, type, status, year].filter { !$0.isEmpty }.joined(separator: " · ")
+        let extra = [avg.isEmpty ? "" : "★ \(avg)", year, status].filter { !$0.isEmpty }.joined(separator: " · ")
+        return MediaItem(id: slug, title: title, subtitle: sub, cover: cover, banner: cover, synopsis: "", genres: [], score: score.map { Int(($0 * 10).rounded()) }, year: year, extra: extra, link: nil, isAnime: false)
+    }
+
+    private func extractText(_ any: Any?) -> String {
+        guard let any else { return "" }
+        if let s = any as? String { return cleanHTML(s) }
+        if let dict = any as? [String: Any] {
+            if let text = dict["text"] as? String { return text }
+            if let content = dict["content"] as? [Any] {
+                return content.map { extractText($0) }.filter { !$0.isEmpty }.joined(separator: "\n")
+            }
+        }
+        if let arr = any as? [Any] {
+            return arr.map { extractText($0) }.filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        return ""
     }
 }

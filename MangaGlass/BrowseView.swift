@@ -6,6 +6,9 @@ struct BrowseView: View {
     @State private var items: [MediaItem] = []
     @State private var query = ""
     @State private var loading = true
+    @State private var loadingMore = false
+    @State private var page = 1
+    @State private var hasMore = true
     @State private var errorText: String?
 
     private var tint: Color {
@@ -64,10 +67,16 @@ struct BrowseView: View {
                                 NavigationLink(value: item) {
                                     ShelfCard(item: item, tint: tint)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(ShelfPressStyle())
+                                .onAppear {
+                                    if item.id == items.last?.id { Task { await loadMore() } }
+                                }
                             }
                         }
                         .padding(.top, 4)
+                        if loadingMore {
+                            ProgressView().tint(.white).padding(.top, 14)
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -84,16 +93,43 @@ struct BrowseView: View {
     private func load() async {
         loading = true
         errorText = nil
+        page = 1
+        hasMore = true
         do {
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
             if mode == .anime {
-                items = try await AniListAPI.shared.search(query: query.trimmingCharacters(in: .whitespacesAndNewlines))
+                items = try await AniListAPI.shared.search(query: q)
+                hasMore = false
+            } else if mode == .manga {
+                items = try await MangaLibAPI.shared.search(mode: .manga, query: q, page: 1)
             } else {
-                items = try await MangaDexAPI.shared.search(mode: mode, query: query.trimmingCharacters(in: .whitespacesAndNewlines))
+                items = try await MangaDexAPI.shared.search(mode: mode, query: q)
+                hasMore = false
             }
         } catch {
             errorText = "Не получилось загрузить список. Проверь интернет и попробуй ещё раз."
         }
         loading = false
+    }
+
+    private func loadMore() async {
+        guard mode == .manga, hasMore, !loadingMore, !loading else { return }
+        loadingMore = true
+        let next = page + 1
+        do {
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let more = try await MangaLibAPI.shared.search(mode: .manga, query: q, page: next)
+            if more.isEmpty {
+                hasMore = false
+            } else {
+                page = next
+                let existing = Set(items.map { $0.id })
+                items.append(contentsOf: more.filter { !existing.contains($0.id) })
+            }
+        } catch {
+            hasMore = false
+        }
+        loadingMore = false
     }
 }
 
@@ -207,6 +243,9 @@ struct DetailView: View {
             if item.isAnime, let id = Int(item.id) {
                 fullItem = try? await AniListAPI.shared.details(id: id)
             } else {
+                if mode == .manga, let d = try? await MangaLibAPI.shared.details(slug: item.id, mode: .manga) {
+                    fullItem = d
+                }
                 await loadChapters()
             }
         }
@@ -230,7 +269,7 @@ struct DetailView: View {
                     .modifier(GlassSurface(shape: Capsule(), tint: tint, opacity: 0.3))
                     .padding(.horizontal, 16)
             } else if !loadingChapters && chapters.isEmpty {
-                Text("Глав на английском пока нет")
+                Text("Глав пока нет")
                     .font(.system(size: 14)).foregroundStyle(.white.opacity(0.65))
                     .padding(.horizontal, 16)
             } else {
@@ -252,7 +291,7 @@ struct DetailView: View {
                                         .font(.system(size: 14, weight: .semibold))
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
-                                    Text("\(ch.pages) стр. · \(ch.language.uppercased())\(ch.group.isEmpty ? "" : " · \(ch.group)")")
+                                    Text(ch.pages > 0 ? "\(ch.pages) стр. · \(ch.language.uppercased())\(ch.group.isEmpty ? "" : " · \(ch.group)")" : (ch.group.isEmpty ? "Глава \(ch.number)" : ch.group))
                                         .font(.system(size: 11, weight: .medium))
                                         .foregroundStyle(.white.opacity(0.55))
                                         .lineLimit(1)
@@ -278,11 +317,24 @@ struct DetailView: View {
         loadingChapters = true
         chaptersError = nil
         do {
-            chapters = try await MangaDexAPI.shared.chapters(mangaId: item.id, hentai: mode == .hentai)
+            if mode == .manga {
+                chapters = try await MangaLibAPI.shared.chapters(slug: item.id, mode: .manga)
+            } else {
+                chapters = try await MangaDexAPI.shared.chapters(mangaId: item.id, hentai: mode == .hentai)
+            }
         } catch {
             chaptersError = "Не получилось загрузить главы."
         }
         loadingChapters = false
+    }
+}
+
+struct ShelfPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: configuration.isPressed)
     }
 }
 
@@ -363,13 +415,17 @@ struct ReaderView: View {
         loading = true
         errorText = nil
         do {
-            pages = try await MangaDexAPI.shared.pages(chapterId: route.chapter.id)
-            if pages.isEmpty {
-                pages = try await MangaDexAPI.shared.pages(chapterId: route.chapter.id, saver: true)
+            if route.mode == .manga {
+                pages = try await MangaLibAPI.shared.pages(slug: route.manga.id, volume: route.chapter.volume, number: route.chapter.number, branchId: route.chapter.branchId, mode: .manga)
+            } else {
+                pages = try await MangaDexAPI.shared.pages(chapterId: route.chapter.id)
+                if pages.isEmpty {
+                    pages = try await MangaDexAPI.shared.pages(chapterId: route.chapter.id, saver: true)
+                }
             }
             if pages.isEmpty { errorText = "Страницы не загрузились." }
         } catch {
-            errorText = "Не получилось загрузить страницы."
+            errorText = error.localizedDescription
         }
         loading = false
     }

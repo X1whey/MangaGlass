@@ -51,6 +51,19 @@ struct ChapterItem: Identifiable, Hashable {
     let group: String
     let pages: Int
     let language: String
+    let volume: String = ""
+    let branchId: Int? = nil
+
+    init(id: String, number: String, title: String, group: String, pages: Int, language: String, volume: String = "", branchId: Int? = nil) {
+        self.id = id
+        self.number = number
+        self.title = title
+        self.group = group
+        self.pages = pages
+        self.language = language
+        self.volume = volume
+        self.branchId = branchId
+    }
 }
 
 struct PageServer: Decodable {
