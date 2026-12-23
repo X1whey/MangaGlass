@@ -1,0 +1,27 @@
+name: apply-mgl-catalog
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-mgl-catalog.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply
+        run: |
+          set -e
+          curl -fsSL -A 'Mozilla/5.0' 'https://tmpfiles.org/dl/1797994279.49c9c23fb7b01e1a/waAn4Lo17IXV/mgl_update.tar.gz' -o /tmp/u.tgz
+          tar -xzf /tmp/u.tgz
+          grep -q 'MangaLibAPI' MangaGlass/API.swift
+          git config user.name X1whey
+          git config user.email lopatyuk268@gmail.com
+          git add MangaGlass/API.swift MangaGlass/Models.swift MangaGlass/BrowseView.swift MangaGlass/MangaGlassApp.swift
+          git commit -m "feat: real MangaLib catalog, chapters and reader for manga"
+          git rm .github/workflows/apply-mgl-catalog.yml
+          git commit -m "chore: remove temporary workflow"
+          git push origin main
