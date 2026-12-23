@@ -442,7 +442,7 @@ struct AccountView: View {
                 Text("Создать аккаунт")
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("MangaLib создаёт новые аккаунты через ВК, Яндекc или Facebook. Выбери сервис: откроется только его страница входа, после неё аккаунт сам подключится к приложению.")
+                Text("Регистрация открыта прямо на странице MangaLib. Пройди её удобным способом, после этого аккаунт сам подключится к приложению.")
                     .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.68))
                     .lineSpacing(3)
@@ -451,9 +451,12 @@ struct AccountView: View {
             .padding(16)
             .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), tint: .white, opacity: 0.07))
 
-            socialButton("Продолжить с ВК", icon: "person.2.fill", color: Color(red: 0.28, green: 0.52, blue: 0.9), url: "https://auth.lib.social/auth/oauth/redirect/vkontakte?intent=registration")
-            socialButton("Продолжить с Яндекс", icon: "y.circle.fill", color: Color(red: 0.95, green: 0.25, blue: 0.2), url: "https://auth.lib.social/auth/oauth/redirect/yandex?intent=registration")
-            socialButton("Продолжить с Facebook", icon: "f.circle.fill", color: Color(red: 0.15, green: 0.42, blue: 0.9), url: "https://auth.lib.social/auth/oauth/redirect/facebook?intent=registration")
+            MangaLibWebView(startURL: "https://auth.lib.social/auth/register") { token, name in
+                MangaLibSession.shared.save(token: token, userName: name)
+            } onMessage: { _ in }
+            .frame(height: 560)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
         }
     }
 
