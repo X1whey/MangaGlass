@@ -80,7 +80,7 @@ struct BrowseView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 110)
+                .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
             .navigationDestination(for: MediaItem.self) { item in
@@ -244,7 +244,7 @@ struct DetailView: View {
                     }
                 }
                 .padding(.top, 8)
-                .padding(.bottom, 110)
+                .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
         }

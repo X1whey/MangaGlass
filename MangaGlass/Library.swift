@@ -192,7 +192,7 @@ struct LibraryView: View {
                             historyContent
                         }
                     }
-                    .padding(.bottom, 110)
+                    .padding(.bottom, 24)
                 }
                 .scrollIndicators(.hidden)
             }

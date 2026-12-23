@@ -68,56 +68,57 @@ struct RootView: View {
     @State private var pendingAdult = false
     @AppStorage("mg_adult_ok") private var adultSaved = false
 
-    var body: some View {
-        ZStack {
-            AnimatedBackground(mode: tab.backgroundMode)
-                .animation(.easeInOut(duration: 0.6), value: tab)
-
-            VStack(spacing: 0) {
-                TopBar(tab: tab)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 6)
-
-                Group {
-                    switch tab {
-                    case .anime:
-                        BrowseView(mode: .anime, key: "anime")
-                    case .manga:
-                        BrowseView(mode: .manga, key: "manga")
-                    case .hentai:
-                        BrowseView(mode: .hentai, key: "hentai")
-                    case .library:
-                        LibraryView(embedded: true)
-                    case .account:
-                        AccountView(embedded: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                .id(tab)
+    private var selection: Binding<RootTab> {
+        Binding(get: { tab }, set: { target in
+            if target == .hentai && !adultSaved && !adultUnlocked {
+                pendingAdult = true
+            } else {
+                tab = target
             }
+        })
+    }
 
-            VStack {
-                Spacer()
-                GlassTabBar(tab: $tab) { target in
-                    if target == .hentai && !adultSaved && !adultUnlocked {
-                        pendingAdult = true
-                    } else {
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { tab = target }
-                    }
-                }
+    var body: some View {
+        TabView(selection: selection) {
+            tabContent(.anime) {
+                BrowseView(mode: .anime, key: "anime")
+            }
+            tabContent(.manga) {
+                BrowseView(mode: .manga, key: "manga")
+            }
+            tabContent(.hentai) {
+                BrowseView(mode: .hentai, key: "hentai")
+            }
+            tabContent(.library) {
+                LibraryView(embedded: true)
+            }
+            tabContent(.account) {
+                NavigationStack { AccountView(embedded: true) }
             }
         }
+        .tint(tab.tint)
         .alert("Тебе точно 18+?", isPresented: $pendingAdult) {
             Button("Отмена", role: .cancel) {}
             Button("Мне 18+") {
                 adultSaved = true
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { tab = .hentai }
+                adultUnlocked = true
+                tab = .hentai
             }
         } message: {
             Text("Режим 18+ содержит контент только для взрослых.")
         }
+    }
+
+    @ViewBuilder
+    private func tabContent<Content: View>(_ value: RootTab, @ViewBuilder content: () -> Content) -> some View {
+        ZStack {
+            AnimatedBackground(mode: value.backgroundMode)
+            content()
+        }
+        .tabItem {
+            Label(value.title, systemImage: value.icon)
+        }
+        .tag(value)
     }
 }
 
