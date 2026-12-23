@@ -105,6 +105,18 @@ final class LibraryStore: ObservableObject {
         persist()
     }
 
+    func isRead(mediaId: String, mode: AppMode, chapterId: String) -> Bool {
+        history.contains { $0.modeRaw == mode.rawValue && $0.media.id == mediaId && $0.chapterId == chapterId }
+    }
+
+    func readIds(mediaId: String, mode: AppMode) -> Set<String> {
+        Set(history.filter { $0.modeRaw == mode.rawValue && $0.media.id == mediaId }.map { $0.chapterId })
+    }
+
+    func lastRead(mediaId: String, mode: AppMode) -> HistoryEntry? {
+        history.first { $0.modeRaw == mode.rawValue && $0.media.id == mediaId }
+    }
+
     func removeFavorite(_ entry: FavoriteEntry) {
         favorites.removeAll { $0.id == entry.id }
         persist()
@@ -242,6 +254,47 @@ struct LibraryView: View {
             emptyState(icon: "clock", text: "Открытые главы будут сохраняться здесь.")
         } else {
             VStack(alignment: .leading, spacing: 10) {
+                if let first = store.history.first {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Продолжить чтение")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.55))
+                        NavigationLink(value: first) {
+                            HStack(spacing: 14) {
+                                AsyncImage(url: first.media.banner ?? first.media.cover) { phase in
+                                    if case .success(let img) = phase { img.resizable().scaledToFill() }
+                                    else { Rectangle().fill(.white.opacity(0.1)) }
+                                }
+                                .frame(width: 78, height: 110)
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.2), lineWidth: 1))
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(first.media.title)
+                                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    Text("Глава \(first.number)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.65))
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "play.fill").font(.system(size: 10, weight: .bold))
+                                        Text("Продолжить").font(.system(size: 12, weight: .bold, design: .rounded))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .modifier(GlassSurface(shape: Capsule(), tint: tint(for: first.mode), opacity: 0.4))
+                                }
+                                Spacer()
+                            }
+                            .padding(12)
+                            .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 24, style: .continuous), tint: tint(for: first.mode), opacity: 0.16))
+                        }
+                        .buttonStyle(ShelfPressStyle())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
+                }
                 HStack {
                     Text("Недавно читал")
                         .font(.system(size: 13, weight: .medium))

@@ -147,6 +147,16 @@ struct DetailView: View {
         return Color(red: c[0], green: c[1], blue: c[2])
     }
     private var shown: MediaItem { fullItem ?? item }
+    private var readSet: Set<String> { store.readIds(mediaId: shown.id, mode: mode) }
+    private var continueRoute: ChapterRoute? {
+        if let last = store.lastRead(mediaId: shown.id, mode: mode) {
+            return ChapterRoute(chapter: ChapterItem(id: last.chapterId, number: last.number, title: last.title, group: last.group, pages: last.pages, language: last.language, volume: last.volume, branchId: last.branchId), manga: shown, mode: mode)
+        }
+        if let first = chapters.first {
+            return ChapterRoute(chapter: first, manga: shown, mode: mode)
+        }
+        return nil
+    }
 
     var body: some View {
         ZStack {
@@ -275,6 +285,23 @@ struct DetailView: View {
             }
             .padding(.horizontal, 16)
 
+            if let route = continueRoute, !loadingChapters {
+                let isResume = store.lastRead(mediaId: shown.id, mode: mode) != nil
+                NavigationLink(value: route) {
+                    HStack(spacing: 8) {
+                        Image(systemName: isResume ? "play.fill" : "book.fill")
+                            .font(.system(size: 13, weight: .bold))
+                        Text(isResume ? "Продолжить: глава \(route.chapter.number)" : "Начать с главы \(route.chapter.number)")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 50)
+                    .modifier(GlassSurface(shape: Capsule(), tint: tint, opacity: 0.36))
+                }
+                .buttonStyle(ShelfPressStyle())
+                .padding(.horizontal, 16)
+            }
+
             if let chaptersError {
                 Text(chaptersError)
                     .font(.system(size: 14)).foregroundStyle(.white.opacity(0.65))
@@ -304,7 +331,7 @@ struct DetailView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(ch.title.isEmpty ? "Глава \(ch.number)" : ch.title)
                                         .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(readSet.contains(ch.id) ? .white.opacity(0.55) : .white)
                                         .lineLimit(1)
                                     Text(ch.pages > 0 ? "\(ch.pages) стр. · \(ch.language.uppercased())\(ch.group.isEmpty ? "" : " · \(ch.group)")" : (ch.group.isEmpty ? "Глава \(ch.number)" : ch.group))
                                         .font(.system(size: 11, weight: .medium))
@@ -312,7 +339,13 @@ struct DetailView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(.white.opacity(0.4))
+                                if readSet.contains(ch.id) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(tint)
+                                } else {
+                                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(.white.opacity(0.4))
+                                }
                             }
                             .padding(10)
                             .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 20, style: .continuous), tint: .white, opacity: 0.05))

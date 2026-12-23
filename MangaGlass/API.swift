@@ -36,6 +36,7 @@ final class MangaDexAPI {
             URLQueryItem(name: "includes[]", value: "author"),
             URLQueryItem(name: "hasAvailableChapters", value: "true"),
             URLQueryItem(name: "order[followedCount]", value: query.isEmpty ? "desc" : "relevance"),
+            URLQueryItem(name: "locales[]", value: "ru"),
         ]
         if query.isEmpty == false { items.append(URLQueryItem(name: "title", value: query)) }
         if mode == .hentai {
@@ -54,14 +55,14 @@ final class MangaDexAPI {
             guard let id = m["id"] as? String else { continue }
             let attrs = m["attributes"] as? [String: Any] ?? [:]
             let titleMap = attrs["title"] as? [String: String] ?? [:]
-            let title = titleMap["en"] ?? titleMap["ja"] ?? titleMap.values.first ?? "Без названия"
+            let title = titleMap["ru"] ?? titleMap["en"] ?? titleMap["ja"] ?? titleMap.values.first ?? "Без названия"
             let altMap = attrs["altTitles"] as? [[String: String]] ?? []
             let alt = altMap.compactMap { $0.values.first }.first(where: { $0 != title }) ?? ""
             let descMap = attrs["description"] as? [String: String] ?? [:]
-            let desc = cleanHTML(descMap["en"] ?? descMap["ru"] ?? descMap.values.first ?? "")
+            let desc = cleanHTML(descMap["ru"] ?? descMap["en"] ?? descMap.values.first ?? "")
             let year = (attrs["year"] as? Int).map { String($0) } ?? ""
             let tags = attrs["tags"] as? [[String: Any]] ?? []
-            let genres = tags.compactMap { ($0["attributes"] as? [String: Any])?["name"] as? [String: String] }.compactMap { $0["en"] }
+            let genres = tags.compactMap { ($0["attributes"] as? [String: Any])?["name"] as? [String: String] }.compactMap { $0["ru"] ?? $0["en"] }
             var cover: URL?
             var author = ""
             let rels = m["relationships"] as? [[String: Any]] ?? []
@@ -82,10 +83,16 @@ final class MangaDexAPI {
     }
 
     func chapters(mangaId: String, hentai: Bool) async throws -> [ChapterItem] {
+        let ru = try await chapters(mangaId: mangaId, language: "ru")
+        if !ru.isEmpty { return ru }
+        return try await chapters(mangaId: mangaId, language: "en")
+    }
+
+    private func chapters(mangaId: String, language: String) async throws -> [ChapterItem] {
         var comps = URLComponents(string: "\(base)/manga/\(mangaId)/feed")!
         comps.queryItems = [
             URLQueryItem(name: "limit", value: "200"),
-            URLQueryItem(name: "translatedLanguage[]", value: "en"),
+            URLQueryItem(name: "translatedLanguage[]", value: language),
             URLQueryItem(name: "includes[]", value: "scanlation_group"),
             URLQueryItem(name: "order[volume]", value: "desc"),
             URLQueryItem(name: "order[chapter]", value: "desc"),
