@@ -1,0 +1,26 @@
+name: Apply library
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-library.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and commit
+        run: |
+          set -e
+          curl -sL -A 'Mozilla/5.0' -o MangaGlass/Library.swift https://tmpfiles.org/dl/w4AH4yYrcHdQ/library.swift
+          curl -sL -A 'Mozilla/5.0' -o MangaGlass/BrowseView.swift https://tmpfiles.org/dl/w8AF43YNcu5a/browseview.swift
+          curl -sL -A 'Mozilla/5.0' -o MangaGlass/MangaGlassApp.swift https://tmpfiles.org/dl/wJA34rYIcbW6/mangaglassapp.swift
+          grep -q "LibraryStore" MangaGlass/Library.swift
+          grep -q "LibraryStore" MangaGlass/BrowseView.swift
+          rm -f .github/workflows/apply-library.yml
+          git config user.name X1whey
+          git config user.email x1whey@users.noreply.github.com
+          git add -A
+          git commit -m "Add bookmarks and reading history"
+          git push
