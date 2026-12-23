@@ -1,0 +1,56 @@
+version: 2.1
+
+jobs:
+  build-ios:
+    macos:
+      xcode: 26.6
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Install XcodeGen
+          command: |
+            if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+            xcodegen --version
+            xcodebuild -version
+      - run:
+          name: Generate project
+          command: xcodegen generate
+      - run:
+          name: Build device app
+          no_output_timeout: 20m
+          command: |
+            set -uo pipefail
+            set +e
+            xcodebuild -project MangaGlass.xcodeproj \
+              -scheme MangaGlass \
+              -sdk iphoneos \
+              -configuration Release \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build 2>&1 | tee xcodebuild.log
+            status=${PIPESTATUS[0]}
+            if [ "$status" -ne 0 ]; then
+              grep -E "error:|BUILD FAILED|Undefined symbols|ld:" xcodebuild.log | tail -50
+            fi
+            exit "$status"
+      - run:
+          name: Package IPA
+          command: |
+            set -e
+            mkdir -p artifacts Payload
+            APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -print -quit)
+            test -n "$APP"
+            cp -R "$APP" Payload/MangaGlass.app
+            zip -qry artifacts/MangaGlass.ipa Payload
+            ls -la artifacts
+      - store_artifacts:
+          path: artifacts
+          destination: mangaglass-ios
+
+workflows:
+  mangaglass-ios:
+    jobs:
+      - build-ios
