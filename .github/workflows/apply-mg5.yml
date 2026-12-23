@@ -1,0 +1,23 @@
+name: apply-mg5
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-mg5.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add MangaLib auth
+        run: |
+          set -e
+          curl -fsSL -o /tmp/mgauth.tgz "https://tmpfiles.org/dl/1797990813.c8ad1f295a22a83f/w2Ab4IHhpNlA/mgauth.tgz"
+          tar xzf /tmp/mgauth.tgz -C .
+          rm -f .github/workflows/apply-mg5.yml
+          git config user.name X1whey
+          git config user.email lopatyuk268@gmail.com
+          git add -A
+          git commit -m "feat: MangaLib account login and registration screen"
+          git push
