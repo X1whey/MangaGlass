@@ -116,7 +116,7 @@ final class AniListAPI {
     static let shared = AniListAPI()
     private let endpoint = URL(string: "https://graphql.anilist.co")!
 
-    private func query(_ q: String, variables: [String: Any]) async throws -> Data {
+    private func gqlRequest(_ q: String, variables: [String: Any]) async throws -> Data {
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -134,14 +134,14 @@ final class AniListAPI {
 
     func search(query: String) async throws -> [MediaItem] {
         let gql = "query ($search: String) { Page(page: 1, perPage: 30) { media(search: $search, type: ANIME, sort: [TRENDING_DESC, POPULARITY_DESC]) { \(fields) } } }"
-        let data = try await query(gql, variables: ["search": query])
+        let data = try await gqlRequest(gql, variables: ["search": query])
         let res = try JSONDecoder().decode(AniListResponse<AniListPage>.self, from: data)
         return res.data.Page.media.map(mapMedia)
     }
 
     func details(id: Int) async throws -> MediaItem? {
         let gql = "query ($id: Int) { Media(id: $id, type: ANIME) { \(fields) } }"
-        let data = try await query(gql, variables: ["id": id])
+        let data = try await gqlRequest(gql, variables: ["id": id])
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any], let d = json["data"] as? [String: Any], let m = d["Media"] else { return nil }
         let raw = try JSONSerialization.data(withJSONObject: m)
         let media = try JSONDecoder().decode(AniListMedia.self, from: raw)
