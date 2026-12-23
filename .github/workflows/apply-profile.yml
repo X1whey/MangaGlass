@@ -1,0 +1,26 @@
+name: Apply profile update
+on:
+  push:
+    paths:
+      - .github/workflows/apply-profile.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch files
+        run: |
+          set -e
+          curl -sf https://paste.rs/MaLf4 -o MangaGlass/MangaLibAuth.swift
+          curl -sf https://paste.rs/aWftm -o MangaGlass/ProfileView.swift
+          grep -q "MangaLibOAuth" MangaGlass/MangaLibAuth.swift
+          grep -q "MangaLibProfileView" MangaGlass/ProfileView.swift
+          rm -f .github/workflows/apply-profile.yml
+          git config user.name "MangaGlass Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A MangaGlass/MangaLibAuth.swift MangaGlass/ProfileView.swift .github/workflows/apply-profile.yml
+          git commit -m "Full MangaLib OAuth login and native profile with bookmarks"
+          git push
