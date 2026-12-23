@@ -59,10 +59,11 @@ enum MangaLibAuthService {
 
         // 1. Login page with CSRF token
         let pageURL = URL(string: base + "/auth/login")!
-        let (pageData, _) = try await session.data(for: request(pageURL, method: "GET"))
+        let (pageData, pageResponse) = try await session.data(for: request(pageURL, method: "GET"))
         let html = String(data: pageData, encoding: .utf8) ?? ""
         guard let csrf = firstMatch(#"name="_token"\s+value="([^"]+)""#, in: html) else {
-            throw MangaLibAuthError(message: "Страница входа MangaLib не ответила. Попробуй ещё раз.")
+            let status = (pageResponse as? HTTPURLResponse)?.statusCode ?? 0
+            throw MangaLibAuthError(message: "Страница входа MangaLib не открылась (код \(status)). Попробуй ещё раз.")
         }
 
         // 2. Altcha challenge
@@ -433,6 +434,20 @@ struct AccountView: View {
                 .foregroundStyle(.white.opacity(0.45))
                 .multilineTextAlignment(.center)
                 .padding(.top, 2)
+
+            HStack(spacing: 10) {
+                Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+                Text("или через соцсеть")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .fixedSize()
+                Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+            }
+            .padding(.vertical, 4)
+
+            socialButton("Войти через ВК", icon: "person.2.fill", color: Color(red: 0.28, green: 0.52, blue: 0.9), url: "https://auth.lib.social/auth/oauth/redirect/vkontakte?intent=login")
+            socialButton("Войти через Яндекс", icon: "y.circle.fill", color: Color(red: 0.95, green: 0.25, blue: 0.2), url: "https://auth.lib.social/auth/oauth/redirect/yandex?intent=login")
+            socialButton("Войти через Google", icon: "g.circle.fill", color: Color(red: 0.26, green: 0.52, blue: 0.96), url: "https://auth.lib.social/auth/oauth/redirect/google?intent=login")
         }
     }
 
@@ -494,6 +509,11 @@ struct AccountView: View {
                     busy = false
                     password = ""
                     errorText = ""
+                }
+            } catch let error as URLError {
+                await MainActor.run {
+                    busy = false
+                    errorText = "Нет связи с MangaLib. Проверь интернет и попробуй ещё раз. (код \(error.errorCode))"
                 }
             } catch {
                 await MainActor.run {
