@@ -1,0 +1,27 @@
+name: Apply big
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-big.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and commit
+        run: |
+          set -e
+          curl -sL -o MangaGlass/Library.swift https://paste.rs/mAYPZ
+          curl -sL -o MangaGlass/BrowseView.swift https://paste.rs/9v1uw
+          curl -sL -o MangaGlass/API.swift https://paste.rs/ITnkh
+          grep -q "continueRoute" MangaGlass/BrowseView.swift
+          grep -q "Продолжить чтение" MangaGlass/Library.swift
+          grep -q "translatedLanguage" MangaGlass/API.swift
+          rm -f .github/workflows/apply-big.yml
+          git config user.name X1whey
+          git config user.email x1whey@users.noreply.github.com
+          git add -A
+          git commit -m "Big update: continue reading, read marks, RU chapters for 18+, new library hero"
+          git push
