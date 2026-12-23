@@ -1,0 +1,24 @@
+name: apply-mangaglass
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-mangaglass.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add project files
+        run: |
+          set -e
+          curl -sL -o /tmp/mg.tgz "https://tmpfiles.org/dl/1797989002.01b492fe746c1637/wlAz42L7sqAE/mangaglass.tgz"
+          tar xzf /tmp/mg.tgz -C .
+          git config user.name X1whey
+          git config user.email lopatyuk268@gmail.com
+          git add -A
+          git commit -m "feat: MangaGlass iOS app with Anime, Manga and 18+ modes" || true
+          git rm -q .github/workflows/apply-mangaglass.yml || true
+          git commit -m "chore: remove temporary workflow" || true
+          git push
