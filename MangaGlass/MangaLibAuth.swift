@@ -1,65 +1,261 @@
 import SwiftUI
 import WebKit
 import CryptoKit
+import Security
 import Foundation
 
 final class MangaLibSession: ObservableObject {
     static let shared = MangaLibSession()
     @Published var token: String
+    @Published var refreshToken: String
     @Published var userName: String
+    @Published var userId: String
 
     private init() {
         token = UserDefaults.standard.string(forKey: "mg_mgl_token") ?? ""
+        refreshToken = UserDefaults.standard.string(forKey: "mg_mgl_refresh") ?? ""
         userName = UserDefaults.standard.string(forKey: "mg_mgl_user") ?? ""
+        userId = UserDefaults.standard.string(forKey: "mg_mgl_uid") ?? ""
     }
 
     var isLoggedIn: Bool { !token.isEmpty }
 
-    func save(token: String, userName: String) {
+    func save(token: String, refreshToken: String, userName: String) {
         self.token = token
-        self.userName = userName
-        UserDefaults.standard.set(token, forKey: "mg_mgl_token")
-        UserDefaults.standard.set(userName, forKey: "mg_mgl_user")
+        if !refreshToken.isEmpty { self.refreshToken = refreshToken }
+        if !userName.isEmpty { self.userName = userName }
+        UserDefaults.standard.set(self.token, forKey: "mg_mgl_token")
+        UserDefaults.standard.set(self.refreshToken, forKey: "mg_mgl_refresh")
+        UserDefaults.standard.set(self.userName, forKey: "mg_mgl_user")
+    }
+
+    func saveUserId(_ id: String) {
+        guard !id.isEmpty else { return }
+        userId = id
+        UserDefaults.standard.set(id, forKey: "mg_mgl_uid")
+    }
+
+    func update(token: String, refreshToken: String) {
+        guard !token.isEmpty else { return }
+        self.token = token
+        if !refreshToken.isEmpty { self.refreshToken = refreshToken }
+        UserDefaults.standard.set(self.token, forKey: "mg_mgl_token")
+        UserDefaults.standard.set(self.refreshToken, forKey: "mg_mgl_refresh")
     }
 
     func logout() {
         token = ""
+        refreshToken = ""
         userName = ""
+        userId = ""
         UserDefaults.standard.removeObject(forKey: "mg_mgl_token")
+        UserDefaults.standard.removeObject(forKey: "mg_mgl_refresh")
         UserDefaults.standard.removeObject(forKey: "mg_mgl_user")
+        UserDefaults.standard.removeObject(forKey: "mg_mgl_uid")
     }
 }
-
-// MARK: - Native MangaLib login (MangaLib auth API, Altcha proof-of-work)
 
 struct MangaLibAuthError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
 
+// MARK: - JSON helpers
+
+enum MGJSON {
+    static func str(_ any: Any?) -> String? {
+        guard let any else { return nil }
+        if let s = any as? String { return s }
+        if let n = any as? Int { return String(n) }
+        if let n = any as? Double { return n == n.rounded() ? String(Int(n)) : String(n) }
+        if let n = any as? NSNumber { return n.stringValue }
+        if let b = any as? Bool { return b ? "true" : "false" }
+        return nil
+    }
+
+    static func int(_ any: Any?) -> Int? {
+        guard let any else { return nil }
+        if let n = any as? Int { return n }
+        if let n = any as? Double { return Int(n) }
+        if let n = any as? NSNumber { return n.intValue }
+        if let s = any as? String { return Int(s) }
+        return nil
+    }
+
+    static func findString(in any: Any, keys: [String]) -> String? {
+        if let dict = any as? [String: Any] {
+            for key in keys {
+                if let value = str(dict[key]), !value.isEmpty { return value }
+            }
+            for value in dict.values {
+                if let found = findString(in: value, keys: keys) { return found }
+            }
+        } else if let arr = any as? [Any] {
+            for value in arr {
+                if let found = findString(in: value, keys: keys) { return found }
+            }
+        }
+        return nil
+    }
+}
+
+// MARK: - MangaLib OAuth (Authorization Code + PKCE, client_id=1)
+
+struct MangaLibOAuthTarget: Identifiable {
+    let id = UUID()
+    let provider: String
+    let url: String
+    let verifier: String
+}
+
+enum MangaLibOAuth {
+    static let authBase = "https://auth.lib.social"
+    static let apiBase = "https://api.lib.social/api"
+    static let redirectURI = "https://mangalib.me/ru/front/auth/oauth/callback"
+    static let clientID = "1"
+    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    struct PKCE {
+        let verifier: String
+        let challenge: String
+        let state: String
+    }
+
+    static func makePKCE() -> PKCE {
+        let verifier = randomURLSafe(64)
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        let challenge = base64URL(Data(digest))
+        let state = randomURLSafe(24)
+        return PKCE(verifier: verifier, challenge: challenge, state: state)
+    }
+
+    private static func randomURLSafe(_ count: Int) -> String {
+        var bytes = [UInt8](repeating: 0, count: count)
+        _ = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
+        return base64URL(Data(bytes))
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    static func authorizeURL(pkce: PKCE) -> URL {
+        var comps = URLComponents(string: authBase + "/auth/oauth/authorize")!
+        comps.queryItems = [
+            URLQueryItem(name: "scope", value: ""),
+            URLQueryItem(name: "client_id", value: clientID),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "state", value: pkce.state),
+            URLQueryItem(name: "code_challenge", value: pkce.challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256")
+        ]
+        return comps.url!
+    }
+
+    static func code(fromRedirect raw: String) -> String? {
+        guard let comps = URLComponents(string: raw) else { return nil }
+        let path = comps.path
+        guard path.contains("callback") || path.contains("oauth") else { return nil }
+        return comps.queryItems?.first(where: { $0.name == "code" })?.value
+    }
+
+    static func exchange(code: String, verifier: String) async throws -> (access: String, refresh: String) {
+        let body: [String: Any] = [
+            "grant_type": "authorization_code",
+            "client_id": clientID,
+            "redirect_uri": redirectURI,
+            "code_verifier": verifier,
+            "code": code
+        ]
+        return try await tokenRequest(body)
+    }
+
+    static func refresh(refreshToken: String) async throws -> (access: String, refresh: String) {
+        let body: [String: Any] = [
+            "grant_type": "refresh_token",
+            "client_id": clientID,
+            "refresh_token": refreshToken,
+            "scope": ""
+        ]
+        return try await tokenRequest(body)
+    }
+
+    private static func tokenRequest(_ body: [String: Any]) async throws -> (access: String, refresh: String) {
+        var req = URLRequest(url: URL(string: apiBase + "/auth/oauth/token")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("1", forHTTPHeaderField: "Site-Id")
+        req.setValue("https://mangalib.me/", forHTTPHeaderField: "Referer")
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.timeoutInterval = 25
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let json = (try? JSONSerialization.jsonObject(with: data)) ?? [:]
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let access = MGJSON.findString(in: json, keys: ["access_token", "accessToken", "token"]) ?? ""
+        let refresh = MGJSON.findString(in: json, keys: ["refresh_token", "refreshToken"]) ?? ""
+        if (200..<300).contains(status), !access.isEmpty {
+            return (access, refresh)
+        }
+        let message = MGJSON.findString(in: json, keys: ["message", "error_description", "error"]) ?? "MangaLib не принял вход (код \(status)). Попробуй ещё раз."
+        throw MangaLibAuthError(message: message)
+    }
+
+    static func name(fromToken token: String) -> String? {
+        let parts = token.components(separatedBy: ".")
+        guard parts.count >= 2 else { return nil }
+        var b64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let data = Data(base64Encoded: b64),
+              let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        return MGJSON.findString(in: obj, keys: ["username", "nickname", "name", "login"])
+    }
+}
+
+// MARK: - Native MangaLib login (OAuth flow, Altcha proof-of-work)
+
 enum MangaLibAuthService {
-    private static let base = "https://auth.lib.social"
-    private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+    private static let base = MangaLibOAuth.authBase
+    private static let userAgent = MangaLibOAuth.userAgent
 
     final class RedirectCatcher: NSObject, URLSessionTaskDelegate {
         var location: String?
+        var code: String?
+
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            location = request.url?.absoluteString
-            completionHandler(nil)
+            let url = request.url?.absoluteString ?? ""
+            location = url
+            if let found = MangaLibOAuth.code(fromRedirect: url) {
+                code = found
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
         }
     }
 
-    static func login(login: String, password: String) async throws -> (token: String, userName: String) {
+    static func login(login: String, password: String) async throws -> (token: String, refreshToken: String, userName: String) {
+        let pkce = MangaLibOAuth.makePKCE()
+        let catcher = RedirectCatcher()
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = true
         config.httpCookieAcceptPolicy = .always
-        let catcher = RedirectCatcher()
         let session = URLSession(configuration: config, delegate: catcher, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
-        // 1. Login page with CSRF token
-        let pageURL = URL(string: base + "/auth/login")!
-        let (pageData, pageResponse) = try await session.data(for: request(pageURL, method: "GET"))
+        // 1. Start OAuth authorize: it redirects to the login page and remembers the app (client_id=1)
+        let authURL = MangaLibOAuth.authorizeURL(pkce: pkce)
+        var startReq = URLRequest(url: authURL)
+        startReq.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let (pageData, pageResponse) = try await session.data(for: startReq)
+        if let code = catcher.code {
+            return try await complete(code: code, verifier: pkce.verifier, login: login)
+        }
         let html = String(data: pageData, encoding: .utf8) ?? ""
         guard let csrf = firstMatch(#"name="_token"\s+value="([^"]+)""#, in: html) else {
             let status = (pageResponse as? HTTPURLResponse)?.statusCode ?? 0
@@ -68,7 +264,7 @@ enum MangaLibAuthService {
 
         // 2. Altcha challenge
         let challengeURL = URL(string: base + "/altcha/challenge")!
-        let (challengeData, _) = try await session.data(for: request(challengeURL, method: "GET", referer: pageURL.absoluteString))
+        let (challengeData, _) = try await session.data(for: request(challengeURL, method: "GET", referer: authURL.absoluteString))
         guard let challenge = try? JSONSerialization.jsonObject(with: challengeData) as? [String: Any],
               let algorithm = challenge["algorithm"] as? String,
               let challengeHash = challenge["challenge"] as? String,
@@ -93,7 +289,7 @@ enum MangaLibAuthService {
         let payloadData = try JSONSerialization.data(withJSONObject: payloadObject)
         let altcha = payloadData.base64EncodedString()
 
-        // 3. Submit credentials
+        // 3. Submit credentials, the server then continues the OAuth flow and redirects with a code
         let postURL = URL(string: base + "/auth/login")!
         let body = [
             "_token=" + encode(csrf),
@@ -102,38 +298,40 @@ enum MangaLibAuthService {
             "remember=on",
             "altcha=" + encode(altcha)
         ].joined(separator: "&")
-        do {
-            var req = request(postURL, method: "POST", referer: pageURL.absoluteString)
-            req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-            req.setValue("https://auth.lib.social", forHTTPHeaderField: "Origin")
-            req.httpBody = body.data(using: .utf8)
-            let (data, response) = try await session.data(for: req)
-            let http = response as? HTTPURLResponse
-            let location = catcher.location ?? http?.value(forHTTPHeaderField: "Location")
-            let text = String(data: data, encoding: .utf8) ?? ""
-            if let location, let token = extractToken(from: location) ?? extractToken(from: text) {
-                let name = userNameFromToken(token) ?? nameFromLogin(login)
-                return (token, name)
-            }
-            if let token = extractToken(from: text) {
-                return (token, userNameFromToken(token) ?? nameFromLogin(login))
-            }
-            if let htmlError = firstMatch(#"form-input__error">([^<]+)<"#, in: text) ?? firstMatch(#"text-danger[^>]*>\s*([^<]+)<"#, in: text) {
-                throw MangaLibAuthError(message: decodeEntities(htmlError).trimmingCharacters(in: .whitespacesAndNewlines))
-            }
-            if (http?.statusCode ?? 0) >= 400 {
-                throw MangaLibAuthError(message: "MangaLib отклонил вход (код \(http?.statusCode ?? 0)). Попробуй ещё раз.")
-            }
-            throw MangaLibAuthError(message: "Не получилось войти. Проверь логин и пароль и попробуй ещё раз.")
+        var req = request(postURL, method: "POST", referer: authURL.absoluteString)
+        req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("https://auth.lib.social", forHTTPHeaderField: "Origin")
+        req.httpBody = body.data(using: .utf8)
+        let (data, response) = try await session.data(for: req)
+        if let code = catcher.code {
+            return try await complete(code: code, verifier: pkce.verifier, login: login)
         }
+        if let location = catcher.location, let code = MangaLibOAuth.code(fromRedirect: location) {
+            return try await complete(code: code, verifier: pkce.verifier, login: login)
+        }
+        let text = String(data: data, encoding: .utf8) ?? ""
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if let htmlError = firstMatch(#"form-input__error">([^<]+)<"#, in: text) ?? firstMatch(#"text-danger[^>]*>\s*([^<]+)<"#, in: text) {
+            throw MangaLibAuthError(message: decodeEntities(htmlError).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if status >= 400 {
+            throw MangaLibAuthError(message: "MangaLib отклонил вход (код \(status)). Попробуй ещё раз.")
+        }
+        throw MangaLibAuthError(message: "Не получилось войти. Проверь логин и пароль и попробуй ещё раз.")
+    }
+
+    private static func complete(code: String, verifier: String, login: String) async throws -> (token: String, refreshToken: String, userName: String) {
+        let tokens = try await MangaLibOAuth.exchange(code: code, verifier: verifier)
+        let name = MangaLibOAuth.name(fromToken: tokens.access) ?? nameFromLogin(login)
+        return (tokens.access, tokens.refresh, name)
     }
 
     private static func request(_ url: URL, method: String, referer: String? = nil) -> URLRequest {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue("text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
         req.setValue("ru-RU,ru;q=0.9", forHTTPHeaderField: "Accept-Language")
+        req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
         if let referer { req.setValue(referer, forHTTPHeaderField: "Referer") }
         req.timeoutInterval = 25
         return req
@@ -163,82 +361,6 @@ enum MangaLibAuthService {
         return ns.substring(with: match.range(at: 1))
     }
 
-    private static func extractToken(from raw: String) -> String? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { return nil }
-        // JSON body with access_token
-        if let data = text.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) {
-            if let token = findString(in: obj, keys: ["access_token", "accessToken", "token"]), !token.isEmpty { return token }
-        }
-        // Token in URL query or fragment
-        if let comps = URLComponents(string: text) {
-            if let token = comps.queryItems?.first(where: { ["token", "access_token", "auth"].contains($0.name) })?.value, !token.isEmpty {
-                return normalizeToken(token) ?? token
-            }
-            if let fragment = comps.fragment {
-                if let token = URLComponents(string: "https://x/?" + fragment)?.queryItems?.first?.value, !token.isEmpty {
-                    return normalizeToken(token) ?? token
-                }
-                if fragment.contains("token") {
-                    if let range = fragment.range(of: "token=") {
-                        let rest = String(fragment[range.upperBound...]).components(separatedBy: "&").first ?? ""
-                        if !rest.isEmpty { return normalizeToken(rest) ?? rest }
-                    }
-                }
-                if fragment.hasPrefix("eyJ") { return fragment }
-            }
-        }
-        // Raw auth JSON (localStorage)
-        if let token = normalizeToken(text) { return token }
-        // JWT inside text
-        if let jwt = firstMatch(#"(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"#, in: text) {
-            return jwt
-        }
-        return nil
-    }
-
-    private static func normalizeToken(_ raw: String) -> String? {
-        let decoded = raw.removingPercentEncoding ?? raw
-        if let data = decoded.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) {
-            if let token = findString(in: obj, keys: ["access_token", "accessToken", "token"]), !token.isEmpty { return token }
-        }
-        if decoded.hasPrefix("eyJ") && decoded.components(separatedBy: ".").count == 3 { return decoded }
-        return nil
-    }
-
-    private static func findString(in any: Any, keys: [String]) -> String? {
-        if let dict = any as? [String: Any] {
-            for key in keys {
-                if let value = dict[key] as? String, !value.isEmpty { return value }
-            }
-            for value in dict.values {
-                if let found = findString(in: value, keys: keys) { return found }
-            }
-        } else if let arr = any as? [Any] {
-            for value in arr {
-                if let found = findString(in: value, keys: keys) { return found }
-            }
-        }
-        return nil
-    }
-
-    private static func userNameFromToken(_ token: String) -> String? {
-        let parts = token.components(separatedBy: ".")
-        guard parts.count >= 2 else { return nil }
-        var b64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while b64.count % 4 != 0 { b64 += "=" }
-        guard let data = Data(base64Encoded: b64),
-              let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
-        if let dict = obj as? [String: Any] {
-            for key in ["username", "nickname", "login", "name"] {
-                if let value = dict[key] as? String, !value.isEmpty { return value }
-            }
-        }
-        return findString(in: obj, keys: ["username", "nickname", "login"])
-    }
-
     private static func nameFromLogin(_ login: String) -> String {
         let name = login.components(separatedBy: "@").first ?? login
         return name.isEmpty ? "MangaLib" : name
@@ -266,15 +388,11 @@ struct AccountView: View {
     @State private var password = ""
     @State private var busy = false
     @State private var errorText = ""
-    @State private var oauthURL: OAuthTarget?
+    @State private var oauthTarget: MangaLibOAuthTarget?
 
     private let tint = Color(red: 0.37, green: 0.36, blue: 0.9)
 
     enum AuthTab { case login, register }
-    struct OAuthTarget: Identifiable {
-        let id = UUID()
-        let url: String
-    }
 
     var body: some View {
         ZStack {
@@ -282,15 +400,18 @@ struct AccountView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     header
-                    if session.isLoggedIn { loggedInCard } else { guestContent }
+                    if session.isLoggedIn { MangaLibProfileView() } else { guestContent }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, embedded ? 24 : 40)
             }
             .scrollIndicators(.hidden)
         }
-        .fullScreenCover(item: $oauthURL) { target in
-            MangaLibWebScreen(startURL: target.url)
+        .navigationDestination(for: MediaItem.self) { item in
+            DetailView(item: item, mode: .manga)
+        }
+        .fullScreenCover(item: $oauthTarget) { target in
+            MangaLibWebScreen(target: target)
         }
     }
 
@@ -314,44 +435,6 @@ struct AccountView: View {
         .padding(.top, 12)
     }
 
-    private var loggedInCard: some View {
-        VStack(spacing: 16) {
-            VStack(spacing: 14) {
-                ZStack {
-                    Circle().fill(tint.opacity(0.35)).frame(width: 86, height: 86)
-                    Text(String(session.userName.prefix(1)).uppercased())
-                        .font(.system(size: 36, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
-                Text(session.userName.isEmpty ? "MangaLib" : session.userName)
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("Аккаунт MangaLib подключён")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity)
-            .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 28, style: .continuous), tint: tint, opacity: 0.18))
-
-            logoutButton
-        }
-    }
-
-    private var logoutButton: some View {
-        Button {
-            session.logout()
-            errorText = ""
-        } label: {
-            Text("Выйти")
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity).frame(height: 50)
-                .modifier(GlassSurface(shape: Capsule(), tint: .red, opacity: 0.25))
-        }
-        .buttonStyle(.plain)
-    }
-
     private var guestContent: some View {
         VStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
@@ -361,7 +444,7 @@ struct AccountView: View {
                 Text("MangaLib")
                     .font(.system(size: 24, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Войди в аккаунт, чтобы читать главы, доступные только с аккаунтом, и хранить закладки.")
+                Text("Войди в аккаунт, чтобы открыть полный профиль MangaLib: закладки, списки чтения, уведомления и главы, доступные только с аккаунтом.")
                     .font(.system(size: 14))
                     .foregroundStyle(.white.opacity(0.7))
                     .lineSpacing(3)
@@ -393,7 +476,7 @@ struct AccountView: View {
                 .foregroundStyle(tab == value ? .white : .white.opacity(0.6))
                 .frame(maxWidth: .infinity)
                 .frame(height: 38)
-                .modifier(GlassSurface(shape: Capsule(), tint: value == .login ? tint : tint, opacity: tab == value ? 0.4 : 0.0))
+                .modifier(GlassSurface(shape: Capsule(), tint: tint, opacity: tab == value ? 0.4 : 0.0))
         }
         .buttonStyle(.plain)
     }
@@ -445,9 +528,9 @@ struct AccountView: View {
             }
             .padding(.vertical, 4)
 
-            socialButton("Войти через ВК", icon: "person.2.fill", color: Color(red: 0.28, green: 0.52, blue: 0.9), url: "https://auth.lib.social/auth/oauth/redirect/vkontakte?intent=login")
-            socialButton("Войти через Яндекс", icon: "y.circle.fill", color: Color(red: 0.95, green: 0.25, blue: 0.2), url: "https://auth.lib.social/auth/oauth/redirect/yandex?intent=login")
-            socialButton("Войти через Google", icon: "g.circle.fill", color: Color(red: 0.26, green: 0.52, blue: 0.96), url: "https://auth.lib.social/auth/oauth/redirect/google?intent=login")
+            socialButton("Войти через ВК", icon: "person.2.fill", color: Color(red: 0.28, green: 0.52, blue: 0.9), provider: "vkontakte")
+            socialButton("Войти через Яндекс", icon: "y.circle.fill", color: Color(red: 0.95, green: 0.25, blue: 0.2), provider: "yandex")
+            socialButton("Войти через Google", icon: "g.circle.fill", color: Color(red: 0.26, green: 0.52, blue: 0.96), provider: "google")
         }
     }
 
@@ -466,15 +549,17 @@ struct AccountView: View {
             .padding(16)
             .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), tint: .white, opacity: 0.07))
 
-            socialButton("Продолжить с ВК", icon: "person.2.fill", color: Color(red: 0.28, green: 0.52, blue: 0.9), url: "https://auth.lib.social/auth/oauth/redirect/vkontakte?intent=registration")
-            socialButton("Продолжить с Яндекс", icon: "y.circle.fill", color: Color(red: 0.95, green: 0.25, blue: 0.2), url: "https://auth.lib.social/auth/oauth/redirect/yandex?intent=registration")
-            socialButton("Продолжить с Facebook", icon: "f.circle.fill", color: Color(red: 0.15, green: 0.42, blue: 0.9), url: "https://auth.lib.social/auth/oauth/redirect/facebook?intent=registration")
+            socialButton("Продолжить с ВК", icon: "person.2.fill", color: Color(red: 0.28, green: 0.52, blue: 0.9), provider: "vkontakte")
+            socialButton("Продолжить с Яндекс", icon: "y.circle.fill", color: Color(red: 0.95, green: 0.25, blue: 0.2), provider: "yandex")
+            socialButton("Продолжить с Facebook", icon: "f.circle.fill", color: Color(red: 0.15, green: 0.42, blue: 0.9), provider: "facebook")
         }
     }
 
-    private func socialButton(_ title: String, icon: String, color: Color, url: String) -> some View {
+    private func socialButton(_ title: String, icon: String, color: Color, provider: String) -> some View {
         Button {
-            oauthURL = OAuthTarget(url: url)
+            let pkce = MangaLibOAuth.makePKCE()
+            let url = MangaLibOAuth.authorizeURL(pkce: pkce).absoluteString
+            oauthTarget = MangaLibOAuthTarget(provider: provider, url: url, verifier: pkce.verifier)
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon)
@@ -505,7 +590,7 @@ struct AccountView: View {
             do {
                 let result = try await MangaLibAuthService.login(login: loginValue, password: passwordValue)
                 await MainActor.run {
-                    session.save(token: result.token, userName: result.userName)
+                    session.save(token: result.token, refreshToken: result.refreshToken, userName: result.userName)
                     busy = false
                     password = ""
                     errorText = ""
@@ -556,18 +641,20 @@ struct GlassInputField: View {
     }
 }
 
-// MARK: - OAuth sign-up screen (only the provider page, native shell)
+// MARK: - OAuth screen (MangaLib authorize page in a web view)
 
 struct MangaLibWebScreen: View {
-    let startURL: String
+    let target: MangaLibOAuthTarget
     @Environment(\.dismiss) private var dismiss
+    @State private var busy = false
+    @State private var errorText = ""
 
     var body: some View {
         ZStack {
             AnimatedBackground(mode: .manga)
             VStack(spacing: 0) {
                 HStack {
-                    Text("MangaLib")
+                    Text("Вход через \(providerTitle)")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                     Spacer()
@@ -584,49 +671,88 @@ struct MangaLibWebScreen: View {
                 .padding(.top, 10)
                 .padding(.bottom, 10)
 
-                MangaLibWebView(startURL: startURL) { token, name in
-                    MangaLibSession.shared.save(token: token, userName: name)
-                    dismiss()
-                } onMessage: { _ in }
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+                ZStack {
+                    MangaLibWebView(startURL: target.url, provider: target.provider) { code in
+                        exchange(code)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+
+                    if busy {
+                        VStack(spacing: 10) {
+                            ProgressView().tint(.white)
+                            Text("Подключаем аккаунт...")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                        .padding(20)
+                        .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), tint: .black, opacity: 0.55))
+                    }
+                }
             }
         }
         .preferredColorScheme(.dark)
+        .overlay(alignment: .bottom) {
+            if !errorText.isEmpty {
+                Text(errorText)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.45))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 24)
+            }
+        }
+    }
+
+    private var providerTitle: String {
+        switch target.provider {
+        case "vkontakte": return "ВК"
+        case "yandex": return "Яндекс"
+        case "google": return "Google"
+        case "facebook": return "Facebook"
+        default: return "соцсеть"
+        }
+    }
+
+    private func exchange(_ code: String) {
+        guard !busy else { return }
+        busy = true
+        errorText = ""
+        let verifier = target.verifier
+        Task {
+            do {
+                let tokens = try await MangaLibOAuth.exchange(code: code, verifier: verifier)
+                await MainActor.run {
+                    MangaLibSession.shared.save(token: tokens.access, refreshToken: tokens.refresh, userName: MangaLibOAuth.name(fromToken: tokens.access) ?? "MangaLib")
+                    busy = false
+                    dismiss()
+                }
+            } catch {
+                await MainActor.run {
+                    busy = false
+                    errorText = error.localizedDescription
+                }
+            }
+        }
     }
 }
 
 struct MangaLibWebView: UIViewRepresentable {
     let startURL: String
-    let onToken: (String, String) -> Void
-    let onMessage: (String) -> Void
+    let provider: String
+    let onCode: (String) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onToken: onToken, onMessage: onMessage) }
+    func makeCoordinator() -> Coordinator { Coordinator(provider: provider, onCode: onCode) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
-        let controller = WKUserContentController()
-        controller.add(context.coordinator, name: "mglAuth")
-        let poll = """
-        setInterval(function(){
-          try {
-            var raw = localStorage.getItem('auth') || localStorage.getItem('auth_token');
-            if (raw && raw.length > 10 && raw !== window.__mglSent) {
-              window.__mglSent = raw;
-              window.webkit.messageHandlers.mglAuth.postMessage(raw);
-            }
-          } catch (e) {}
-        }, 1000);
-        """
-        controller.addUserScript(WKUserScript(source: poll, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        config.userContentController = controller
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        webView.customUserAgent = MangaLibOAuth.userAgent
         webView.isOpaque = false
         webView.backgroundColor = .clear
         if let url = URL(string: startURL) {
@@ -637,89 +763,62 @@ struct MangaLibWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        let onToken: (String, String) -> Void
-        let onMessage: (String) -> Void
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        let provider: String
+        let onCode: (String) -> Void
         private var finished = false
+        private var clickedProvider = false
 
-        init(onToken: @escaping (String, String) -> Void, onMessage: @escaping (String) -> Void) {
-            self.onToken = onToken
-            self.onMessage = onMessage
-        }
-
-        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "mglAuth", let raw = message.body as? String else { return }
-            if let parsed = AuthParse.parse(raw) {
-                finish(token: parsed.0, name: parsed.1)
-            }
+        init(provider: String, onCode: @escaping (String) -> Void) {
+            self.provider = provider
+            self.onCode = onCode
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            if let url = navigationAction.request.url?.absoluteString, let parsed = AuthParse.parseURL(url) {
-                finish(token: parsed.0, name: parsed.1)
-                decisionHandler(.cancel)
-                return
+            if let url = navigationAction.request.url {
+                let absolute = url.absoluteString
+                let isCallback = absolute.hasPrefix(MangaLibOAuth.redirectURI) || (url.host == "mangalib.me" && url.path.contains("oauth/callback"))
+                if isCallback, let code = MangaLibOAuth.code(fromRedirect: absolute) {
+                    finish(code)
+                    decisionHandler(.cancel)
+                    return
+                }
             }
             decisionHandler(.allow)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard !finished else { return }
-            webView.evaluateJavaScript("localStorage.getItem('auth') || localStorage.getItem('auth_token') || ''") { [weak self] result, _ in
-                guard let self, let raw = result as? String, !raw.isEmpty, let parsed = AuthParse.parse(raw) else { return }
-                self.finish(token: parsed.0, name: parsed.1)
+            if let url = webView.url?.absoluteString, let code = MangaLibOAuth.code(fromRedirect: url), url.contains("mangalib.me") {
+                finish(code)
+                return
+            }
+            guard !clickedProvider, let url = webView.url?.absoluteString, url.hasPrefix(MangaLibOAuth.authBase) else { return }
+            let p = provider
+            guard p.range(of: "^[a-z]+$", options: .regularExpression) != nil else { return }
+            clickedProvider = true
+            let js = """
+            (function(){
+              var p = '\(p)';
+              var links = document.querySelectorAll('a[href*="/auth/oauth/redirect/"]');
+              for (var i = 0; i < links.length; i++) {
+                var h = links[i].getAttribute('href') || '';
+                if (h.indexOf('/' + p) > -1) { links[i].click(); return true; }
+              }
+              return false;
+            })()
+            """
+            webView.evaluateJavaScript(js) { [weak self] result, _ in
+                if let ok = result as? Bool, !ok {
+                    self?.clickedProvider = false
+                }
             }
         }
 
-        private func finish(token: String, name: String) {
+        private func finish(_ code: String) {
             guard !finished else { return }
             finished = true
-            DispatchQueue.main.async { self.onToken(token, name) }
+            DispatchQueue.main.async { self.onCode(code) }
         }
-    }
-}
-
-enum AuthParse {
-    static func parse(_ raw: String) -> (String, String)? {
-        let decoded = raw.removingPercentEncoding ?? raw
-        if let data = decoded.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) {
-            guard let token = findString(in: obj, keys: ["access_token", "accessToken", "token"]), !token.isEmpty else { return nil }
-            let name = findString(in: obj, keys: ["username", "nickname", "login", "name"]) ?? "MangaLib"
-            return (token, name)
-        }
-        if decoded.hasPrefix("eyJ") { return (decoded, "MangaLib") }
-        return nil
-    }
-
-    static func parseURL(_ url: String) -> (String, String)? {
-        if let comps = URLComponents(string: url) {
-            if let token = comps.queryItems?.first(where: { ["token", "access_token", "auth"].contains($0.name) })?.value {
-                if let parsed = parse(token) { return parsed }
-                if !token.isEmpty { return (token, "MangaLib") }
-            }
-            if let fragment = comps.fragment, let parsed = parse(fragment) { return parsed }
-        }
-        if let range = url.range(of: "eyJ") {
-            let rest = String(url[range.lowerBound...]).components(separatedBy: CharacterSet(charactersIn: "&#?")).first ?? ""
-            if rest.components(separatedBy: ".").count == 3 { return (rest, "MangaLib") }
-        }
-        return nil
-    }
-
-    static func findString(in any: Any, keys: [String]) -> String? {
-        if let dict = any as? [String: Any] {
-            for key in keys {
-                if let value = dict[key] as? String, !value.isEmpty { return value }
-            }
-            for value in dict.values {
-                if let found = findString(in: value, keys: keys) { return found }
-            }
-        } else if let arr = any as? [Any] {
-            for value in arr {
-                if let found = findString(in: value, keys: keys) { return found }
-            }
-        }
-        return nil
     }
 }
