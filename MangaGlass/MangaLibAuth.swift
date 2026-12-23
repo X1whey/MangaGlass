@@ -399,40 +399,25 @@ struct AccountView: View {
 
     private var loginForm: some View {
         VStack(spacing: 12) {
-            GlassInputField(icon: "envelope.fill", placeholder: "Email или никнейм", text: $login, secure: false)
-            GlassInputField(icon: "lock.fill", placeholder: "Пароль", text: $password, secure: true)
-            if !errorText.isEmpty {
-                Text(errorText)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.45))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Вход в аккаунт")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("Страница входа MangaLib открыта прямо в приложении. Войди удобным способом, после этого аккаунт сам подключится.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .lineSpacing(3)
             }
-            Button {
-                submitLogin()
-            } label: {
-                HStack(spacing: 8) {
-                    if busy {
-                        ProgressView().tint(.white)
-                    } else {
-                        Image(systemName: "arrow.right.circle.fill")
-                    }
-                    Text(busy ? "Входим..." : "Войти")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity).frame(height: 54)
-                .modifier(GlassSurface(shape: Capsule(), tint: tint, opacity: 0.42))
-            }
-            .buttonStyle(.plain)
-            .disabled(busy || login.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
-            .opacity((busy || login.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty) ? 0.55 : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), tint: .white, opacity: 0.07))
 
-            Text("Проверка защиты от ботов проходит прямо в приложении.")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.45))
-                .multilineTextAlignment(.center)
-                .padding(.top, 2)
+            MangaLibWebView(startURL: "https://auth.lib.social/auth/login") { token, name in
+                MangaLibSession.shared.save(token: token, userName: name)
+            } onMessage: { _ in }
+            .frame(height: 560)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
         }
     }
 
@@ -451,7 +436,7 @@ struct AccountView: View {
             .padding(16)
             .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), tint: .white, opacity: 0.07))
 
-            MangaLibWebView(startURL: "https://auth.lib.social/auth/register") { token, name in
+            MangaLibWebView(startURL: "https://auth.lib.social/auth/registration") { token, name in
                 MangaLibSession.shared.save(token: token, userName: name)
             } onMessage: { _ in }
             .frame(height: 560)
